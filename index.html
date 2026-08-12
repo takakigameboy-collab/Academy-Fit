@@ -177,7 +177,7 @@
                 </div>
                 <div class="card glass-card">
                     <h3>🥋 Atividades Extras</h3>
-                
+                    <h3>🥋 Atividades Extras</h3>
                     <div class="card-content">
                         <p>Karate: <strong id="val-karate">R$ 75 / R$ 300</strong></p>
                         <p>Dança: <strong id="val-danca">R$ 35 / R$ 90</strong></p>
@@ -327,7 +327,7 @@
                     <div class="form-group"><label>Dança Diária / Mensal:</label><input type="text" id="input-danca"></div>
                     <div class="form-group"><label>Boxe Diária / Mensal:</label><input type="text" id="input-boxe"></div>
                     <button onclick="PainelAdmin.salvarRegrasComerciais()" class="btn-salvar">Aplicar Valores</button>
-                
+                    <button onclick="PainelAdmin.salvarRegrasComerciais()" class="btn-salvar">Aplicar Valores</button>
                 </div>
 
                 <!-- Gráficos Telemetria -->
@@ -406,25 +406,20 @@
         };
 
         // --- 2. SERVIÇOS AUXILIARES UTILITÁRIOS ---
-        const Utils = {
-            notificar(mensagem, tipo = "sucesso") {
-                const antiga = document.querySelector('.toast-notificacao');
-                if (antiga) antiga.remove();
-                const toast = document.createElement('div');
-                toast.className = `toast-notificacao ${tipo}`;
-                toast.innerText = (tipo === "erro" ? "❌ " : "✅ ") + mensagem;
-                document.body.appendChild(toast);
-                setTimeout(() => toast.remove(), 2500);
-            },
-            formatarMoeda(valor) {
-                return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-            },
-            extrairPrecoMensalExtra(atividade) {
+        const Utils = { extrairPrecoMensalExtra(atividade) {
                 if (!atividade || atividade === "Nenhuma") return 0;
                 const rawString = SistemaDB.precosExtras[atividade];
                 if (!rawString) return 0;
+                
+                // Se o valor já for um número puro retornado pelo input
+                if (!isNaN(rawString)) return Number(rawString);
+
+                // Se for um texto digitado como "75 / 300", quebra e pega o primeiro ou segundo número válido
                 const partes = rawString.split('/');
-                return partes.length > 1 ? parseFloat(partes.trim()) : parseFloat(partes.trim());
+                if (partes.length > 1) {
+                    return parseFloat(partes[1].trim()) || parseFloat(partes[0].trim()) || 0;
+                }
+                return parseFloat(partes[0].trim()) || 0;
             }
         };
 
@@ -534,31 +529,10 @@
         };
 
         // --- 6. GESTÃO ADMINISTRATIVA (MASTER) ---
-        const PainelAdmin = {
-            sincronizarInputs() {
-                document.getElementById("input-diaria").value = SistemaDB.precosPlanos["Diária"];
-                document.getElementById("input-mensal").value = SistemaDB.precosPlanos["Mensal"];
-                document.getElementById("input-anual").value = SistemaDB.precosPlanos["Anual"];
-                document.getElementById("input-karate").value = SistemaDB.precosExtras["Karate"];
-                document.getElementById("input-danca").value = SistemaDB.precosExtras["Dança"];
-                document.getElementById("input-boxe").value = SistemaDB.precosExtras["Boxe"];
-            },
-            async salvarRegrasComerciais() {
-                SistemaDB.precosPlanos["Diária"] = Number(document.getElementById("input-diaria").value) || 0;
-                SistemaDB.precosPlanos["Mensal"] = Number(document.getElementById("input-mensal").value) || 0;
-                SistemaDB.precosPlanos["Anual"] = Number(document.getElementById("input-anual").value) || 0;
-                SistemaDB.precosExtras["Karate"] = document.getElementById("input-karate").value.trim();
-                SistemaDB.precosExtras["Dança"] = document.getElementById("input-danca").value.trim();
-                SistemaDB.precosExtras["Boxe"] = document.getElementById("input-boxe").value.trim();
-
-                await SistemaDB.salvar();
-                VitrinePublica.renderizarValores();
-                this.renderizarTudo();
-                Utils.notificar("Valores comerciais atualizados na nuvem!");
-            },
-            renderizarTudo() {
+        const PainelAdmin = {renderizarTudo() {
                 document.getElementById("qtd-alunos-total").innerText = SistemaDB.estado.alunos.length;
-                let caixaRealizado = 0; let inadimplencia = 0;
+                let caixaRealizado = 0; 
+                let inadimplencia = 0;
 
                 const selectPortaria = document.getElementById("select-entrada-aluno");
                 const corpoTabela = document.getElementById("tabela-alunos-corpo");
@@ -567,11 +541,21 @@
                 if (corpoTabela) corpoTabela.innerHTML = "";
 
                 SistemaDB.estado.alunos.forEach((aluno, i) => {
-                    const custoPlano = SistemaDB.precosPlanos[aluno.plano] || 0;
+                    // Pega o valor diretamente da tabela de preços usando o plano do aluno ("Mensal", "Anual", etc)
+                    const custoPlano = Number(SistemaDB.precosPlanos[aluno.plano]) || 0;
+                    
+                    // Extrai o valor da atividade extra cadastrada
                     const custoExtra = Utils.extrairPrecoMensalExtra(aluno.atividades);
+                    
+                    // Soma total gasta por este aluno específico
                     const custoTotal = custoPlano + custoExtra;
 
-                    if (aluno.pago) caixaRealizado += custoTotal; else inadimplencia += custoTotal;
+                    // Separa os valores baseado na flag booleana de pagamento
+                    if (aluno.pago === true || aluno.pago === "true") {
+                        caixaRealizado += custoTotal; 
+                    } else {
+                        inadimplencia += custoTotal;
+                    }
 
                     if (selectPortaria) selectPortaria.innerHTML += `<option value="${i}">${aluno.nome}</option>`;
                     if (corpoTabela) {
@@ -587,33 +571,23 @@
                 });
 
                 let faturamentoPotencial = caixaRealizado + inadimplencia;
+                
+                // Exibe os valores atualizados na tela formatados como moeda real (R$)
                 document.getElementById("valor-ganhos").innerText = Utils.formatarMoeda(caixaRealizado);
                 document.getElementById("valor-perdas").innerText = Utils.formatarMoeda(inadimplencia);
                 document.getElementById("faturamento-total").innerText = Utils.formatarMoeda(faturamentoPotencial);
 
+                // Atualiza as barras gráficas com as novas proporções calculadas
                 const pOk = faturamentoPotencial > 0 ? (caixaRealizado / faturamentoPotencial) * 100 : 0;
                 const pBad = faturamentoPotencial > 0 ? (inadimplencia / faturamentoPotencial) * 100 : 0;
+                
                 document.getElementById('porcentagem-recebido').innerText = pOk.toFixed(0) + "%";
                 document.getElementById('porcentagem-atrasado').innerText = pBad.toFixed(0) + "%";
                 document.getElementById('barra-verde').style.width = pOk + "%";
                 document.getElementById('barra-vermelha').style.width = pBad + "%";
 
                 Portaria.renderizarHistorico();
-            },
-            async alternarStatusPagamento(i) {
-                SistemaDB.estado.alunos[i].pago = !SistemaDB.estado.alunos[i].pago;
-                await SistemaDB.salvar();
-                this.renderizarTudo();
-            },
-            async removerMatricula(i) {
-                if (confirm(`Deseja revogar permanentemente a matrícula de ${SistemaDB.estado.alunos[i].nome}?`)) {
-                    SistemaDB.estado.alunos.splice(i, 1);
-                    await SistemaDB.salvar();
-                    this.renderizarTudo();
-                    Utils.notificar("Aluno removido do sistema corporativo.", "erro");
-                }
-            }
-        };
+            },        };
 
         // --- 7. RECONCILIAÇÃO E PORTARIA (CHAMADA) ---
         const Portaria = {

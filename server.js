@@ -1,33 +1,35 @@
 const express = require('express');
 const path = require('path');
-const { kv } = require('@vercel/kv'); // Importa o banco nativo da Vercel
+const { kv } = require('@vercel/kv'); // Banco de dados nativo Vercel
 const app = express();
 
 app.use(express.json());
 app.use(express.static(__dirname));
 
-// ROTA 1: Buscar a lista de alunos salva no banco da Vercel
+// ROTA 1: Buscar alunos salvos
 app.get('/api/alunos', async (req, res) => {
     try {
-        const alunos = await kv.get('diamonds_fit_alunos') || [];
+        const dados = await kv.get('diamonds_fit_alunos');
+        // Garante o retorno de uma array, mesmo que o banco venha como string ou vazio
+        const alunos = typeof dados === 'string' ? JSON.parse(dados) : (dados || []);
         res.json(alunos);
     } catch (err) {
         res.status(500).json({ error: "Erro ao ler do Vercel KV" });
     }
 });
 
-// ROTA 2: Salvar a lista atualizada de alunos no banco da Vercel
+// ROTA 2: Salvar alunos com segurança
 app.post('/api/alunos', async (req, res) => {
     try {
         const { alunos } = req.body;
-        await kv.set('diamonds_fit_alunos', alunos);
+        // Stringifica a estrutura para garantir persistência exata na Vercel
+        await kv.set('diamonds_fit_alunos', JSON.stringify(alunos));
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: "Erro ao salvar no Vercel KV" });
     }
 });
 
-// Garante que qualquer rota de página caia no seu index.html
 app.get('*', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
