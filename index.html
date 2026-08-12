@@ -139,7 +139,8 @@
         
         .btn-action-status { padding: 6px 12px; font-size: 12px; font-weight: bold; border-radius: 4px; border: none; width: 90px; text-align: center; }
         .btn-status-pago { background-color: rgba(16, 185, 129, 0.15); color: var(--cor-sucesso); border: 1px solid rgba(16, 185, 129, 0.3); }
-        .btn-status-atrasado { background-color: var(--cor-perigo-transparente); color: var(--cor-perigo); border: 1px solid rgba(247, 90, 104, 0.3); }  
+        .btn-status-atrasado { background-color: var(--cor-perigo-transparente); color: var(--cor-perigo); border: 1px solid rgba(247, 90, 104, 0.3); }
+        
         .toast-notificacao { position: fixed; bottom: 20px; right: 20px; padding: 14px 24px; border-radius: 8px; color: #fff; font-weight: 600; font-size: 14px; z-index: 1000; box-shadow: 0 4px 15px rgba(0,0,0,0.5); animation: slideIn 0.3s ease forwards; }
         .toast-notificacao.sucesso { background: var(--cor-sucesso); }
         .toast-notificacao.erro { background: var(--cor-perigo); }
@@ -326,6 +327,7 @@
                     <div class="form-group"><label>Dança Diária / Mensal:</label><input type="text" id="input-danca"></div>
                     <div class="form-group"><label>Boxe Diária / Mensal:</label><input type="text" id="input-boxe"></div>
                     <button onclick="PainelAdmin.salvarRegrasComerciais()" class="btn-salvar">Aplicar Valores</button>
+                    <button onclick="PainelAdmin.salvarRegrasComerciais()" class="btn-salvar">Aplicar Valores</button>
                 </div>
 
                 <!-- Gráficos Telemetria -->
@@ -365,22 +367,38 @@
     </main>
 
     <script>
-        // --- 1. BANCO DE DADOS & ESTADO GLOBAL ---
+        // --- 1. BANCO DE DADOS & ESTADO GLOBAL INTEGRADO COM O SERVIDOR VERCEL ---
         const SistemaDB = {
             estado: {
                 credenciaisAdmin: { user: "admin", pass: "admin1" },
-                alunos: JSON.parse(localStorage.getItem("fitlife_alunos")) || [
-                    { nome: "Mariana Souza", user: "mariana", pass: "treino123", plano: "Anual", atividades: "Dança", pago: true },
-                    { nome: "Carlos Eduardo", user: "carlos", pass: "foco55", plano: "Mensal", atividades: "Boxe", pago: false }
-                ],
+                alunos: [],
                 entradasAlunos: JSON.parse(localStorage.getItem("fitlife_entradas")) || [],
                 alunoLogadoAgora: null
             },
             precosPlanos: JSON.parse(localStorage.getItem("fitlife_precos")) || { "Diária": 50, "Mensal": 185, "Anual": 215 },
             precosExtras: JSON.parse(localStorage.getItem("fitlife_extras")) || { "Karate": "75 / 300", "Dança": "35 / 90", "Boxe": "60 / 265" },
 
-            salvar() {
-                localStorage.setItem("fitlife_alunos", JSON.stringify(this.estado.alunos));
+            async carregarDoBanco() {
+                try {
+                    const resposta = await fetch('/api/alunos');
+                    if (resposta.ok) {
+                        this.estado.alunos = await resposta.json();
+                    }
+                } catch (err) {
+                    console.error("Erro ao sincronizar com a Vercel:", err);
+                }
+            },
+
+            async salvar() {
+                try {
+                    await fetch('/api/alunos', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ alunos: this.estado.alunos })
+                    });
+                } catch (err) {
+                    console.error("Erro ao salvar dados na Vercel:", err);
+                }
                 localStorage.setItem("fitlife_entradas", JSON.stringify(this.estado.entradasAlunos));
                 localStorage.setItem("fitlife_precos", JSON.stringify(this.precosPlanos));
                 localStorage.setItem("fitlife_extras", JSON.stringify(this.precosExtras));
@@ -406,19 +424,24 @@
                 const rawString = SistemaDB.precosExtras[atividade];
                 if (!rawString) return 0;
                 const partes = rawString.split('/');
-                return partes.length > 1 ? parseFloat(partes[1].trim()) : parseFloat(partes[0].trim());
+                return partes.length > 1 ? parseFloat(partes.trim()) : parseFloat(partes.trim());
             }
         };
 
         // --- 3. FLUXO DE NAVEGAÇÃO ---
         const Navegacao = {
-            irPara(idPainel) {
+            async irPara(idPainel) {
                 ["vitrine-publica", "portal-escolha", "cadastro-aluno", "login-aluno", "login-admin", "painel-aluno", "painel-admin"].forEach(id => {
                     document.getElementById(id)?.classList.add("hidden");
                 });
                 document.getElementById(idPainel)?.classList.remove("hidden");
                 const btnNav = document.getElementById("btn-nav-global");
                 if (btnNav) btnNav.style.display = idPainel === "vitrine-publica" ? "none" : "inline-block";
+
+                if (idPainel === "painel-admin") {
+                    await SistemaDB.carregarDoBanco();
+                    PainelAdmin.renderizarTudo();
+                }
             },
             voltarHome() {
                 SistemaDB.estado.alunoLogadoAgora = null;
@@ -428,7 +451,7 @@
 
         // --- 4. CONTROLADOR DE AUTENTICAÇÃO ---
         const Autenticacao = {
-            cadastrarAluno() {
+            async cadastrarAluno() {
                 const nome = document.getElementById("portal-cad-nome").value.trim();
                 const user = document.getElementById("portal-cad-user").value.trim().toLowerCase();
                 const pass = document.getElementById("portal-cad-pass").value;
@@ -436,21 +459,25 @@
                 const atividades = document.getElementById("portal-cad-atividades").value;
 
                 if (!nome || !user || !pass) return Utils.notificar("Preencha todos os campos obrigatórios!", "erro");
+
+                await SistemaDB.carregarDoBanco();
                 if (SistemaDB.estado.alunos.some(a => a.user === user)) return Utils.notificar("Este usuário já está cadastrado!", "erro");
 
                 SistemaDB.estado.alunos.push({ nome, user, pass, plano, atividades, pago: true });
-                SistemaDB.salvar();
+                await SistemaDB.salvar();
                 
                 document.getElementById("portal-cad-nome").value = "";
                 document.getElementById("portal-cad-user").value = "";
                 document.getElementById("portal-cad-pass").value = "";
 
                 Navegacao.irPara("portal-escolha");
-                Utils.notificar("Matrícula Realizada!");
+                Utils.notificar("Matrícula Realizada com Sucesso!");
             },
-            loginAluno() {
+            async loginAluno() {
                 const user = document.getElementById("username-aluno").value.trim().toLowerCase();
                 const pass = document.getElementById("password-aluno").value;
+                
+                await SistemaDB.carregarDoBanco();
                 const aluno = SistemaDB.estado.alunos.find(a => a.user.toLowerCase() === user && a.pass === pass);
 
                 if (aluno) {
@@ -473,7 +500,6 @@
                 if (user === SistemaDB.estado.credenciaisAdmin.user && pass === SistemaDB.estado.credenciaisAdmin.pass) {
                     Navegacao.irPara("painel-admin");
                     PainelAdmin.sincronizarInputs();
-                    PainelAdmin.renderizarTudo();
                 } else {
                     Utils.notificar("Acesso administrativo negado!", "erro");
                 }
@@ -482,7 +508,7 @@
 
         // --- 5. PAINEL DO ALUNO ---
         const PortalAluno = {
-            atualizarPlano() {
+            async atualizarPlano() {
                 const sessaoAtiva = SistemaDB.estado.alunoLogadoAgora;
                 if (!sessaoAtiva) return;
 
@@ -499,9 +525,10 @@
                 }
 
                 document.getElementById("aluno-plano").innerText = novoPlano;
+                document.getElementById("aluno-plano").innerText = novoPlano;
                 document.getElementById("aluno-atividades").innerText = novaAtividade;
 
-                SistemaDB.salvar();
+                await SistemaDB.salvar();
                 Utils.notificar("Matrícula atualizada com sucesso!");
             }
         };
@@ -516,7 +543,7 @@
                 document.getElementById("input-danca").value = SistemaDB.precosExtras["Dança"];
                 document.getElementById("input-boxe").value = SistemaDB.precosExtras["Boxe"];
             },
-            salvarRegrasComerciais() {
+            async salvarRegrasComerciais() {
                 SistemaDB.precosPlanos["Diária"] = Number(document.getElementById("input-diaria").value) || 0;
                 SistemaDB.precosPlanos["Mensal"] = Number(document.getElementById("input-mensal").value) || 0;
                 SistemaDB.precosPlanos["Anual"] = Number(document.getElementById("input-anual").value) || 0;
@@ -524,10 +551,10 @@
                 SistemaDB.precosExtras["Dança"] = document.getElementById("input-danca").value.trim();
                 SistemaDB.precosExtras["Boxe"] = document.getElementById("input-boxe").value.trim();
 
-                SistemaDB.salvar();
+                await SistemaDB.salvar();
                 VitrinePublica.renderizarValores();
                 this.renderizarTudo();
-                Utils.notificar("Valores comerciais atualizados!");
+                Utils.notificar("Valores comerciais atualizados na nuvem!");
             },
             renderizarTudo() {
                 document.getElementById("qtd-alunos-total").innerText = SistemaDB.estado.alunos.length;
@@ -573,24 +600,24 @@
 
                 Portaria.renderizarHistorico();
             },
-            alternarStatusPagamento(i) {
+            async alternarStatusPagamento(i) {
                 SistemaDB.estado.alunos[i].pago = !SistemaDB.estado.alunos[i].pago;
-                SistemaDB.salvar();
+                await SistemaDB.salvar();
                 this.renderizarTudo();
             },
-            removerMatricula(i) {
+            async removerMatricula(i) {
                 if (confirm(`Deseja revogar permanentemente a matrícula de ${SistemaDB.estado.alunos[i].nome}?`)) {
                     SistemaDB.estado.alunos.splice(i, 1);
-                    SistemaDB.salvar();
+                    await SistemaDB.salvar();
                     this.renderizarTudo();
-                    Utils.notificar("Aluno removido do sistema.", "erro");
+                    Utils.notificar("Aluno removido do sistema corporativo.", "erro");
                 }
             }
         };
 
-        // --- 7. RECONCILIAÇÃO E PORTARIA ---
+        // --- 7. RECONCILIAÇÃO E PORTARIA (CHAMADA) ---
         const Portaria = {
-            registrarAcesso() {
+            async registrarAcesso() {
                 const select = document.getElementById("select-entrada-aluno");
                 const index = select.value;
                 if (index === "") return Utils.notificar("Selecione um aluno válido!", "erro");
@@ -602,8 +629,8 @@
                 SistemaDB.estado.entradasAlunos.unshift(`<strong>${aluno.nome}</strong> acessou às ${horario}`);
                 
                 select.value = "";
-                SistemaDB.salvar();
-                PainelAdmin.renderizarTudo();
+                await SistemaDB.salvar();
+                this.renderizarHistorico();
                 Utils.notificar(`Acesso Liberado: ${aluno.nome}`);
             },
             renderizarHistorico() {
@@ -632,17 +659,17 @@
 
                 for (const [id, valor] of Object.entries(precosDinamicos)) {
                     const el = document.getElementById(id);
-                    if (el) el.innerText = typeof valor === "number" ? `R$ ${valor}` : `R$ ${valor}`;
+                    if (el) el.innerText = typeof valor === "number" ? Utils.formatarMoeda(valor) : `R$ ${valor}`;
                 }
             }
         };
 
-        // --- INICIALIZAÇÃO ASSÍNCRONA SEGURA ---
-        document.addEventListener("DOMContentLoaded", () => {
+        // --- INICIALIZAÇÃO ASSÍNCRONA SEGURA INTEGRADA ---
+        document.addEventListener("DOMContentLoaded", async () => {
+            await SistemaDB.carregarDoBanco();
             VitrinePublica.renderizarValores();
             PainelAdmin.sincronizarInputs();
         });
     </script>
 </body>
 </html>
-
